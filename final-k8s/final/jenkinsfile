@@ -1,26 +1,52 @@
 pipeline {
     agent any
+
+    environment {
+        NEXUS_ARTIFACT_URL = 'http://127.0.0.1:8081/repository/maven-snapshots/com/edgarchisholm/final/0.0.1-SNAPSHOT/final-0.0.1-SNAPSHOT.jar'
+    }
+
     stages {
         stage('Checkout') {
             steps {
                 checkout scm
             }
         }
-        stage('Install') {
+
+        stage('Build Spring Boot JAR') {
             steps {
-                sh 'npm install'
+                dir('final-k8s/final') {
+                    sh './mvnw -B -DskipTests package'
+                }
             }
         }
-        stage('Build') {
+
+        stage('Upload JAR to Nexus') {
             steps {
-                sh 'mkdir -p dist && echo "Final artifact for HW4" > dist/artifact.txt'
-            }
-        }
-        stage('Archive') {
-            steps {
-                archiveArtifacts artifacts: 'dist/artifact.txt', fingerprint: true
+                withCredentials([usernamePassword(credentialsId: 'devops-nexus-local', usernameVariable: 'NEXUS_USER', passwordVariable: 'NEXUS_PASSWORD')]) {
+                    dir('final-k8s/final') {
+                        sh '''#!/bin/sh
+                            set -eu
+                            curl --fail --silent --show-error \
+                              --user "$NEXUS_USER:$NEXUS_PASSWORD" \
+                              --upload-file target/final-0.0.1-SNAPSHOT.jar \
+                              "$NEXUS_ARTIFACT_URL"
+                            curl --fail --silent --show-error \
+                              --user "$NEXUS_USER:$NEXUS_PASSWORD" \
+                              --output downloaded-from-nexus.jar \
+                              "$NEXUS_ARTIFACT_URL"
+                            cmp target/final-0.0.1-SNAPSHOT.jar downloaded-from-nexus.jar
+                            rm downloaded-from-nexus.jar
+                            echo 'Nexus upload verified byte for byte.'
+                        '''
+                    }
+                }
             }
         }
     }
-}
 
+    post {
+        success {
+            archiveArtifacts artifacts: 'final-k8s/final/target/final-0.0.1-SNAPSHOT.jar', fingerprint: true
+        }
+    }
+}
